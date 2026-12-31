@@ -1,0 +1,2 @@
+import react from "@vitejs/plugin-react"; import { defineConfig } from "vite";
+export default defineConfig({ plugins: [react(), { name: "site", transformIndexHtml: (h) => h.replaceAll("%SITE%", "https://loam-plants.vercel.app") }], build: { target: "es2022", chunkSizeWarningLimit: 1200 } });
