@@ -66,7 +66,7 @@ export class World {
       if (this.dead) return;
       const c = new P.EffectComposer(this.renderer, { frameBufferType: THREE.HalfFloatType, multisampling: 4 });
       c.addPass(new P.RenderPass(this.scene, this.camera));
-      const ao = new N8AOPostPass(this.scene, this.camera); ao.configuration.aoRadius = 0.16; ao.configuration.distanceFalloff = 0.35; ao.configuration.intensity = 1.7; ao.configuration.denoiseRadius = 8; ao.configuration.halfRes = true; ao.configuration.gammaCorrection = false; ao.setQualityMode("High"); c.addPass(ao);
+      const ao = new N8AOPostPass(this.scene, this.camera); ao.configuration.aoRadius = 0.16; ao.configuration.distanceFalloff = 0.35; ao.configuration.intensity = 1.7; ao.configuration.denoiseRadius = 8; ao.configuration.halfRes = true; ao.configuration.gammaCorrection = false; ao.setQualityMode("Medium"); c.addPass(ao);
       const bloom = new P.BloomEffect({ intensity: 0.32, luminanceThreshold: 0.82, luminanceSmoothing: 0.25, mipmapBlur: true, radius: 0.6 });
       c.addPass(new P.EffectPass(this.camera, bloom, new P.ToneMappingEffect({ mode: P.ToneMappingMode.NEUTRAL }), new P.VignetteEffect({ offset: 0.3, darkness: 0.4 })));
       this.renderer.toneMapping = THREE.NoToneMapping; this.composer = c; this.resize(); if (this.current) this.warm = true;
@@ -81,7 +81,7 @@ export class World {
     const f = new THREE.Mesh(geo, floor); f.rotation.x = -Math.PI / 2; f.receiveShadow = true;
     const w = new THREE.Mesh(geo, wall); w.position.set(0, 13, -2.3); w.receiveShadow = true; this.scene.add(f, w);
     const s = (this.sun = new THREE.DirectionalLight("#ffe4b8", 4.4)); s.position.set(-3.4, 3.5, 3.1); s.target.position.set(0, 0.35, -0.2); s.castShadow = true;
-    const m = innerWidth < 900 ? 1536 : 3072; s.shadow.mapSize.set(m, m); s.shadow.bias = -0.0004; s.shadow.normalBias = 0.006; s.shadow.radius = 5;
+    const m = innerWidth < 900 ? 1536 : 2048; s.shadow.mapSize.set(m, m); s.shadow.bias = -0.0004; s.shadow.normalBias = 0.006; s.shadow.radius = 5;
     Object.assign(s.shadow.camera, { left: -2.6, right: 2.6, top: 2.6, bottom: -2.2, near: 0.5, far: 11 }); this.scene.add(s, s.target);
     // An unseen window frame between the sun and the room, so light falls in panes.
     const bars = new THREE.Group(); const none = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
@@ -221,7 +221,7 @@ diffuseColor.rgb = mix(mix(dry, wet, wetK) * mix(.55, 1., edge), uClay * (.75 + 
   private mx = 0; private my = 0; private lift = 0; private sway = { x: 0, y: 0 };
 
   private resize = () => {
-    const w = innerWidth, h = this.canvas.clientHeight || innerHeight; if (!this.dprCap) this.dprCap = Math.min(devicePixelRatio || 1, 2); this.dpr = this.dprCap;
+    const w = innerWidth, h = this.canvas.clientHeight || innerHeight; if (!this.dprCap) this.dprCap = Math.min(devicePixelRatio || 1, this.wantFx ? 1.7 : 2); this.dpr = this.dprCap;
     this.renderer.setPixelRatio(this.dpr); this.renderer.setSize(w, h, false); this.composer?.setSize(w, h, false); this.camera.aspect = w / h; this.jump = true;
   };
   private dprCap = 0;
@@ -230,7 +230,7 @@ diffuseColor.rgb = mix(mix(dry, wet, wetK) * mix(.55, 1., edge), uClay * (.75 + 
   private tick = (now: number) => {
     this.raf = requestAnimationFrame(this.tick); this.clock.update(now); const raw = this.clock.getDelta(), dt = Math.min(raw, 0.12), t = this.clock.getElapsed(), j = this.jump || this.still;
     // Drop resolution, then effects, if this device can't keep up.
-    if (raw < 0.5) { this.acc += raw; if (++this.frames === 45) { const avg = this.acc / 45; this.frames = this.acc = 0; if (avg > 1 / 42) this.slow++; else this.slow = Math.max(0, this.slow - 1); if (this.slow >= 2) { this.slow = 0; if (this.dprCap > 1) { this.dprCap = Math.max(1, this.dprCap - 0.35); this.resize(); this.jump = false; } else if (this.composer) { this.composer.dispose(); this.composer = null; this.renderer.toneMapping = THREE.NeutralToneMapping; this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m && !Array.isArray(m)) m.needsUpdate = true; }); } else if (this.dprCap > 0.75) { this.dprCap = 0.75; this.resize(); } } } }
+    if (raw < 0.25 && document.hasFocus()) { this.acc += raw; if (++this.frames === 45) { const avg = this.acc / 45; this.frames = this.acc = 0; if (avg > 1 / 42) this.slow++; else this.slow = Math.max(0, this.slow - 1); if (this.slow >= 2) { this.slow = 0; if (this.dprCap > 1) { this.dprCap = Math.max(1, this.dprCap - 0.35); this.resize(); this.jump = false; } else if (this.composer) { this.composer.dispose(); this.composer = null; this.renderer.toneMapping = THREE.NeutralToneMapping; this.scene.traverse((o) => { const m = (o as THREE.Mesh).material as THREE.Material | undefined; if (m && !Array.isArray(m)) m.needsUpdate = true; }); } else if (this.dprCap > 0.75) { this.dprCap = 0.75; this.resize(); } } } }
     const V = this.val, W = this.want, d = (a: number, b: number, k: number) => (j ? b : damp(a, b, k, dt));
     V.level = d(V.level, W.level, 2.6); V.cut = d(V.cut, W.cut, 3.4); V.droop = d(V.droop, W.droop, 1.6); V.spin = d(V.spin, W.spin, 5); V.pour = d(V.pour, W.pour, 3.2); V.fade = d(V.fade, 1, 4);
     const P = this.pose, G = this.goal; for (const k of ["az", "el", "dist", "ty", "sx", "sy"] as const) P[k] = d(P[k] ?? 0, G[k] ?? 0, 3.6); this.jump = false;
