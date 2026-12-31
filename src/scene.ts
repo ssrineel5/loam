@@ -41,7 +41,7 @@ export class World {
   private val = { level: 0.7, cut: 0, droop: 0, spin: 0, pour: 0, fade: 1 }; private want = { level: 0.7, cut: 0, droop: 0, spin: 0, pour: 0 };
   private clock = new THREE.Timer(); private raf = 0; private dpr = 1; private slow = 0; private frames = 0; private acc = 0; private canvas: HTMLCanvasElement;
   private labels = new Map<HTMLElement, "top" | "low">(); private v = new THREE.Vector3(); private still = matchMedia("(prefers-reduced-motion: reduce)").matches;
-  private dead = false; private jump = true; onLoading: (b: boolean) => void = () => {};
+  private warm = false; private warmed = false; private dead = false; private jump = true; onLoading: (b: boolean) => void = () => {};
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -69,7 +69,7 @@ export class World {
       const ao = new N8AOPostPass(this.scene, this.camera); ao.configuration.aoRadius = 0.16; ao.configuration.distanceFalloff = 0.35; ao.configuration.intensity = 1.7; ao.configuration.denoiseRadius = 8; ao.configuration.halfRes = true; ao.configuration.gammaCorrection = false; ao.setQualityMode("High"); c.addPass(ao);
       const bloom = new P.BloomEffect({ intensity: 0.32, luminanceThreshold: 0.82, luminanceSmoothing: 0.25, mipmapBlur: true, radius: 0.6 });
       c.addPass(new P.EffectPass(this.camera, bloom, new P.ToneMappingEffect({ mode: P.ToneMappingMode.NEUTRAL }), new P.VignetteEffect({ offset: 0.3, darkness: 0.4 })));
-      this.renderer.toneMapping = THREE.NoToneMapping; this.composer = c; this.resize();
+      this.renderer.toneMapping = THREE.NoToneMapping; this.composer = c; this.resize(); if (this.current) this.warm = true;
     } catch { this.composer = null; this.renderer.toneMapping = THREE.NeutralToneMapping; }
   }
 
@@ -137,7 +137,7 @@ diffuseColor.rgb = mix(mix(dry, wet, wetK) * mix(.55, 1., edge), uClay * (.75 + 
 
   private build(k: Model): Promise<Built> {
     const hit = this.cache.get(k); if (hit) return hit;
-    const job = this.gltf.loadAsync(`/m/${k}.glb`).then((g) => {
+    const job = this.gltf.loadAsync(`/m/${k}.glb`).then(async (g) => {
       const s = SPEC[k], group = new THREE.Group(), roots = new THREE.Group(); g.scene.updateMatrixWorld(true);
       const uni: Uni = { uSoil: { value: s.soil }, uRimR: { value: s.profile[63] }, uDroop: { value: 0 }, uTime: { value: 0 }, uWind: { value: this.still ? 0 : 1 }, uZ: { value: 9 } };
       let soilMat!: THREE.MeshStandardMaterial, potMat!: THREE.MeshStandardMaterial;
@@ -156,7 +156,11 @@ diffuseColor.rgb = mix(mix(dry, wet, wetK) * mix(.55, 1., edge), uClay * (.75 + 
         } else { mat.side = THREE.DoubleSide; mat.clippingPlanes = [this.clip]; if (part === "soil") soilMat = mat; else potMat = mat; }
         group.add(mesh);
       }
-      this.makeRoots(s, roots, k); return { group, roots, uni, soilMat, potMat };
+      this.makeRoots(s, roots, k);
+      // Send textures to the graphics card one frame at a time, so switching plants never stutters.
+      const seen = new Set<THREE.Texture>(); for (const m of meshes) { const q = m.material as THREE.MeshStandardMaterial; for (const x of [q.map, q.normalMap, q.roughnessMap, q.metalnessMap, q.aoMap]) if (x) seen.add(x); }
+      for (const x of seen) { this.renderer.initTexture(x); if (!document.hidden) await new Promise((r) => { requestAnimationFrame(r); setTimeout(r, 60); }); }
+      return { group, roots, uni, soilMat, potMat };
     });
     job.catch(() => this.cache.delete(k)); this.cache.set(k, job); return job;
   }
@@ -191,10 +195,10 @@ diffuseColor.rgb = mix(mix(dry, wet, wetK) * mix(.55, 1., edge), uClay * (.75 + 
   async show(k: Model) {
     if (this.model === k) return; this.model = k; let slow = true; const t = setTimeout(() => slow && this.model === k && this.onLoading(true), 120);
     try {
-      const b = await this.build(k); if (this.model !== k || this.dead) return;
+      const [b] = await Promise.all([this.build(k), this.loadCan().catch(() => {})]); if (this.model !== k || this.dead) return;
       this.spin.clear(); this.spin.add(b.group); this.current = b; const old = this.section.children[0]; if (old) this.section.remove(old); this.section.add(b.roots); b.roots.position.set(0, -0.6, 0.004);
       const s = SPEC[k], u = this.secUni; (u.uProf.value as THREE.DataTexture).image.data!.set(s.profile); u.uProf.value.needsUpdate = true; u.uRim.value = s.rim; u.uSoil.value = s.soil; u.uBottom.value = s.bottom; u.uWall.value = s.profile[63] * 0.085;
-      (u.uClay.value as THREE.Color).set(k === "succulent" ? "#cfcabd" : "#9c5033"); this.val.fade = 0; this.val.spin = this.want.spin - (this.still ? 0 : 0.7);
+      (u.uClay.value as THREE.Color).set(k === "succulent" ? "#cfcabd" : "#9c5033"); if (!this.warmed) this.warm = true; this.val.fade = 0; this.val.spin = this.want.spin - (this.still ? 0 : 0.7);
     } finally { slow = false; clearTimeout(t); if (this.model === k) this.onLoading(false); }
   }
   preload(k: Model) { this.build(k).catch(() => {}); }
@@ -231,7 +235,7 @@ diffuseColor.rgb = mix(mix(dry, wet, wetK) * mix(.55, 1., edge), uClay * (.75 + 
     V.level = d(V.level, W.level, 2.6); V.cut = d(V.cut, W.cut, 3.4); V.droop = d(V.droop, W.droop, 1.6); V.spin = d(V.spin, W.spin, 5); V.pour = d(V.pour, W.pour, 3.2); V.fade = d(V.fade, 1, 4);
     const P = this.pose, G = this.goal; for (const k of ["az", "el", "dist", "ty", "sx", "sy"] as const) P[k] = d(P[k] ?? 0, G[k] ?? 0, 3.6); this.jump = false;
     this.sway.x = damp(this.sway.x, this.still ? 0 : this.mx, 2.5, dt); this.sway.y = damp(this.sway.y, this.still ? 0 : this.my, 2.5, dt);
-    const w = innerWidth, h = this.canvas.clientHeight || innerHeight, az = P.az + this.sway.x * 0.06, el = clamp(P.el + this.sway.y * 0.025 + this.lift, 0.03, 1.1), dist = P.dist * Math.max(1, 0.72 / this.camera.aspect) ** 0.5;
+    const w = innerWidth, h = this.canvas.clientHeight || innerHeight, az = P.az + this.sway.x * 0.06, el = clamp(P.el + this.sway.y * 0.025 + this.lift, 0.03, 1.1), dist = P.dist * (w < 900 ? Math.max(1, 0.72 / this.camera.aspect) ** 0.5 : Math.max(1, 1.62 / this.camera.aspect));
     this.camera.position.set(Math.sin(az) * Math.cos(el) * dist, P.ty + Math.sin(el) * dist, Math.cos(az) * Math.cos(el) * dist); this.camera.lookAt(0, P.ty, 0);
     this.camera.setViewOffset(w, h, -(P.sx ?? 0) * w, -(P.sy ?? 0) * h, w, h);
     const b = this.current, s = this.spec;
@@ -244,13 +248,19 @@ diffuseColor.rgb = mix(mix(dry, wet, wetK) * mix(.55, 1., edge), uClay * (.75 + 
       this.water(t, V.pour, s);
     }
     this.dust.rotation.y = t * 0.012; this.dust.position.y = Math.sin(t * 0.2) * 0.04; this.dust.visible = !this.still;
-    if (this.composer) this.composer.render(dt); else this.renderer.render(this.scene, this.camera);
+    if (this.warm && b) {
+      // Draw everything once, hidden under this frame, so the first cut and the first pour are ready.
+      const list = [this.section, b.roots, this.canPivot, this.drops] as THREE.Object3D[], was = list.map((o) => o.visible); list.forEach((o) => (o.visible = true)); if (this.can) this.can.traverse((o) => (o.frustumCulled = false)); this.secUni.uZ.value = 0;
+      this.paint(dt); list.forEach((o, i) => (o.visible = was[i])); this.secUni.uZ.value = 9; this.warm = false; this.warmed = true;
+    }
+    this.paint(dt);
     if (s) for (const [el2, at] of this.labels) {
-      const y = at === "top" ? s.soil - 0.03 : lerp(s.bottom, s.soil, h < 760 && w < 900 ? 0.5 : 0.26); const r = s.profile[Math.round((y / s.rim) * 63)]; this.v.set(w < 900 ? -r * 0.62 : r * 1.04, y, w < 900 ? 0.02 : 0).project(this.camera);
+      const y = at === "top" ? s.soil - 0.03 : lerp(s.bottom, s.soil, h < 760 && w < 900 ? 0.5 : 0.26); const r = s.profile[Math.round((y / s.rim) * 63)]; this.v.set(w < 1180 ? -r * 0.62 : r * 1.04, y, w < 1180 ? 0.02 : 0).project(this.camera);
       el2.style.transform = `translate(${((this.v.x + 1) / 2) * w}px, ${((1 - this.v.y) / 2) * h}px)`;
     }
   };
 
+  private paint(dt: number) { if (this.composer) this.composer.render(dt); else this.renderer.render(this.scene, this.camera); }
   private m4 = new THREE.Matrix4(); private q = new THREE.Quaternion(); private sc = new THREE.Vector3(); private tip = new THREE.Vector3(); private up = new THREE.Vector3(0, 1, 0);
   private water(t: number, k: number, s: Spec) {
     const show = k > 0.01 && !!this.can; this.canPivot.visible = show; const flow = show && k > 0.72; this.drops.visible = flow; if (!show) return;
